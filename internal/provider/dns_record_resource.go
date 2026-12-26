@@ -54,10 +54,10 @@ func (r *DNSRecordResource) Schema(ctx context.Context, req resource.SchemaReque
 		MarkdownDescription: "Manages a DNS record for a GoDaddy domain.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
-				MarkdownDescription: "The unique identifier for the DNS record.",
+				MarkdownDescription: "The record's import ID, `domain/type/name/data`. It changes when the data changes.",
 				Computed:            true,
 				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
+					recordIDModifier{},
 				},
 			},
 			"domain": schema.StringAttribute{
@@ -263,8 +263,7 @@ func (r *DNSRecordResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
-	// Generate ID
-	data.ID = types.StringValue(fmt.Sprintf("%s/%s/%s", data.Domain.ValueString(), data.Type.ValueString(), data.Name.ValueString()))
+	data.ID = types.StringValue(recordID(domain, recordType, name, data.Data.ValueString()))
 
 	tflog.Trace(ctx, "created DNS record resource")
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
@@ -305,6 +304,9 @@ func (r *DNSRecordResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 	r.updateModelFromRecord(&data, record)
+	// Also replaces ids written by earlier versions, which left out the data
+	// or kept the data from before an update.
+	data.ID = types.StringValue(recordID(data.Domain.ValueString(), data.Type.ValueString(), data.Name.ValueString(), data.Data.ValueString()))
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -538,7 +540,9 @@ func (r *DNSRecordResource) Delete(ctx context.Context, req resource.DeleteReque
 func (r *DNSRecordResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	// Expected format: domain/type/name/data
 	// Alternative format: domain/type/name (will auto-detect data from existing records)
-	parts := strings.Split(req.ID, "/")
+	// Domain, type and name cannot contain "/", so everything after the third
+	// one is data, which can (TXT and DKIM values often do).
+	parts := strings.SplitN(req.ID, "/", 4)
 	if len(parts) != 3 && len(parts) != 4 {
 		resp.Diagnostics.AddError(
 			"Invalid Import ID",
@@ -594,14 +598,15 @@ func (r *DNSRecordResource) ImportState(ctx context.Context, req resource.Import
 		data = records[0].Data
 	}
 
-	// Generate the full ID
-	importID := fmt.Sprintf("%s/%s/%s/%s", domain, recordType, name, data)
-
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("domain"), domain)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("type"), recordType)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), name)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("data"), data)...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), importID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), recordID(domain, recordType, name, data))...)
+	// allow_overwrite lives only in Terraform. Left null, the schema default
+	// (false) shows as a change on the first plan, and that no-op update still
+	// rewrites the record set through the API.
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("allow_overwrite"), false)...)
 }
 
 func (r *DNSRecordResource) modelToRecord(model *DNSRecordResourceModel) godaddy.DNSRecord {

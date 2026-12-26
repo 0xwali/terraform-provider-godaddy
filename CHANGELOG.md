@@ -74,6 +74,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run (`ns1.domaincontrol.com` gets `422 NAMESERVER_REJECTED`) now sends the pair from the
   zone's `NS` records instead. Other nameservers are compared without case, order or a
   trailing dot, and a mismatch after apply is a clear "Nameservers Not Applied" error.
+- `godaddy_dns_record` import sets `allow_overwrite = false`. It was left null, so the first
+  plan after every import showed `+ allow_overwrite = false`, and that no-op update still
+  sent a GET and a PUT for the record set.
+- `godaddy_dns_record` `id` is always `domain/type/name/data` and follows the data. Create
+  left the data out, and update kept the id from before the change, so an id could name a
+  value the record no longer had, and import with it failed to match. Refresh corrects ids
+  written by earlier versions.
+- `godaddy_dns_record` import takes everything after the third `/` as the data, so values
+  that contain `/` (DKIM keys, for example) can be imported. They failed with "Invalid
+  Import ID".
 
 ### Unchanged
 - `api_key` and `api_secret` work as before, on v1 with `sso-key` auth. Provider-block

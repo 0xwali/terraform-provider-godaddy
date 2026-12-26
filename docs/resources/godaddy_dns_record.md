@@ -236,7 +236,7 @@ resource "godaddy_dns_record" "location" {
 
 ### Read-Only
 
-- `id` (String) - The unique identifier for the DNS record.
+- `id` (String) - The record's import ID, `domain/type/name/data`. GoDaddy records have no ID of their own, so the id includes the data and changes when the data changes.
 
 ## Supported Record Types
 
@@ -316,6 +316,8 @@ terraform import godaddy_dns_record.example "example.com/A/@/192.0.2.1"
 terraform import godaddy_dns_record.www "example.com/CNAME/www/example.com"
 terraform import godaddy_dns_record.mx "example.com/MX/@/mail.example.com"
 ```
+
+Everything after the third `/` is the data, so values that contain `/`, such as DKIM keys, can be imported as they are. An imported record gets `allow_overwrite = false`, the default, so its first plan shows no change for it.
 
 ## Notes
 
