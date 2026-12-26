@@ -1,12 +1,56 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/bearcode33/terraform-provider-godaddy/internal/godaddy"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
+
+// recordID is a record's id and import ID. GoDaddy records have no ID of
+// their own, so the data is part of it: two records at one name differ only
+// in their data, and the id changes when the data does.
+func recordID(domain, recordType, name, data string) string {
+	return fmt.Sprintf("%s/%s/%s/%s", domain, recordType, name, data)
+}
+
+// recordIDModifier plans id from the planned domain, type, name and data.
+// With UseStateForUnknown instead, a change to data kept the old id in the
+// plan, so update could not set the new one without an "inconsistent result
+// after apply" error.
+type recordIDModifier struct{}
+
+func (m recordIDModifier) Description(_ context.Context) string {
+	return "Plans id as domain/type/name/data."
+}
+
+func (m recordIDModifier) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (m recordIDModifier) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+
+	parts := make([]types.String, 4)
+	for i, name := range []string{"domain", "type", "name", "data"} {
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root(name), &parts[i])...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if parts[i].IsUnknown() || parts[i].IsNull() {
+			return
+		}
+	}
+
+	resp.PlanValue = types.StringValue(recordID(parts[0].ValueString(), parts[1].ValueString(), parts[2].ValueString(), parts[3].ValueString()))
+}
 
 // recordSetLocks serializes read-modify-write on one domain/type/name set.
 // The v1 API replaces a whole set at once, and Terraform runs resources in
